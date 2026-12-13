@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import (
+    QIcon,
     QAction,
     QCloseEvent,
     QColor,
@@ -34,7 +35,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
-    QSlider,
     QStatusBar,
     QStyle,
     QStyledItemDelegate,
@@ -57,8 +57,11 @@ from cue_export import (
 )
 from toast import Toast, vector_icon
 from fluid_visual import FluidVisual
+from art_theme import AURORAS, MusicArtwork, THEMES, themed_style
 from glass_button import GlassButton
 from transport_bar import TransportBar
+from player_slider import PlayerSlider
+from scene_controls import QueueHeader
 
 
 
@@ -117,7 +120,14 @@ class PlaylistDelegate(QStyledItemDelegate):
         # sidebar and no horizontal scrollbar can appear; text is elided in paint.
         view = self.parent()
         w = view.viewport().width() if isinstance(view, QListWidget) else 0
-        return QSize(max(1, w), self.ROW_H)
+        theme = view.property("artTheme") if view else None
+        height = self.ROW_H
+        if theme not in (None, "original"):
+            target = 52
+            space = view.viewport().height()
+            rows = max(1, round(space / target))
+            height = max(target-5, min(target+5, space//rows))
+        return QSize(max(1, w), height)
 
     def paint(self, painter: QPainter, option, index) -> None:  # noqa: N802
         painter.save()
@@ -127,11 +137,19 @@ class PlaylistDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
 
+        theme = self.parent().property("artTheme") or "original"
+        _, accent, _, surface, muted = THEMES[theme]
+        if theme != "original":
+            current = index.row() == self.parent().property("playingRow")
+            self._paint_floating_row(painter, option, index, theme, selected, hovered, current)
+            painter.restore()
+            return
+
         # glass row background
         if selected:
             grad = QLinearGradient(rect.topLeft(), rect.topRight())
-            grad.setColorAt(0.0, QColor("#06b6d4"))
-            grad.setColorAt(1.0, QColor("#8b5cf6"))
+            grad.setColorAt(0.0, QColor(accent or "#06b6d4"))
+            grad.setColorAt(1.0, QColor(surface or "#8b5cf6"))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(grad)
             painter.drawRoundedRect(rect, 12, 12)
@@ -140,10 +158,10 @@ class PlaylistDelegate(QStyledItemDelegate):
         else:
             if hovered:
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(30, 41, 59, 160))
+                painter.setBrush(QColor(surface) if surface else QColor(30, 41, 59, 160))
                 painter.drawRoundedRect(rect, 12, 12)
             title_color = QColor("#e8eef8")
-            meta_color = QColor("#8b9bb8")
+            meta_color = QColor(muted or "#8b9bb8")
 
         title = index.data(Qt.ItemDataRole.DisplayRole) or ""
         artist = index.data(Qt.ItemDataRole.UserRole + 1) or ""
@@ -194,6 +212,66 @@ class PlaylistDelegate(QStyledItemDelegate):
 
         painter.restore()
 
+
+    def _paint_floating_row(self, p, option, index, theme, selected, hovered, current):
+        rect = option.rect.adjusted(1, 1, -4, -1)
+        accent = QColor(THEMES[theme][1])
+        light = accent.lighter(122 if accent.lightness()>132 else 178)
+        p.setPen(Qt.PenStyle.NoPen)
+        if current or selected or hovered:
+            fill = QLinearGradient(rect.topLeft(),rect.topRight())
+            tint = accent.darker(142)
+            tint.setAlpha(150 if current else 55 if selected else 26)
+            fill.setColorAt(0,tint)
+            fill.setColorAt(1,QColor(204,226,255,32 if selected or current else 17))
+            p.setBrush(fill)
+            p.drawRoundedRect(rect,9,9)
+            if current and selected:
+                p.setBrush(light)
+                p.drawRoundedRect(QRectF(rect.x()+1,rect.y()+14,2.5,22),1.25,1.25)
+        number = str(index.data(Qt.ItemDataRole.UserRole+2) or "")
+        title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        artist = str(index.data(Qt.ItemDataRole.UserRole+1) or "")
+        duration = str(index.data(Qt.ItemDataRole.UserRole+3) or "—")
+        font = QFont(option.font)
+        font.setPixelSize(12)
+        p.setFont(font)
+        align = Qt.AlignmentFlag.AlignVCenter
+        left = align | Qt.AlignmentFlag.AlignLeft
+        middle = align | Qt.AlignmentFlag.AlignHCenter
+        dim = QColor("#c2cfde") if not current else QColor("#e0e9f5")
+        if light.lightness() < 174:
+            light = QColor.fromHsl(light.hslHue(), light.hslSaturation(), 185)
+        p.setPen(dim)
+        num_width = max(36, p.fontMetrics().horizontalAdvance(str(self.parent().count()))+12)
+        if current:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(light)
+            levels = self.parent().property("meter") or (6,14,10,7)
+            if not self.parent().property("isPlaying"):
+                levels = (11,11)
+            x = rect.left()+num_width/2 - len(levels)*2+1
+            for i,h in enumerate(levels):
+                p.drawRoundedRect(QRectF(x+4*i,rect.y()+(rect.height()-h)/2,2.4,h),1,1)
+        else:
+            p.drawText(QRect(rect.left(),rect.y(),num_width,rect.height()),middle,number)
+        p.setPen(light if current else dim)
+        time_w = max(37,p.fontMetrics().horizontalAdvance(duration)+4)
+        right = rect.right()-10
+        p.drawText(QRect(right-time_w,rect.y(),time_w,rect.height()),align | Qt.AlignmentFlag.AlignRight,duration)
+        start = rect.left()+num_width+1
+        width = max(1, right - time_w - start - 9)
+        baseline = rect.y()+(rect.height()-40)//2
+        if artist:
+            p.setPen(dim)
+            p.drawText(QRect(start,baseline+21,width,19),left,
+                       p.fontMetrics().elidedText(artist, Qt.TextElideMode.ElideRight,width))
+        font.setPixelSize(14)
+        font.setWeight(QFont.Weight.DemiBold if current else QFont.Weight.Medium)
+        p.setFont(font)
+        p.setPen(QColor("#ffffff" if current else "#f2f6fc"))
+        p.drawText(QRect(start,baseline if artist else baseline+9,width,22), left,
+                   p.fontMetrics().elidedText(title,Qt.TextElideMode.ElideRight,width))
 
 
 class CueExportWorker(QThread):
@@ -256,6 +334,7 @@ class ElideLabel(QLabel):
         super().__init__(parent)
         self._full = text
         self.setWordWrap(False)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(40)
         super().setText(text)
@@ -297,6 +376,8 @@ class MainWindow(QMainWindow):
         self.setMouseTracking(True)
 
         self._cfg = load_config()
+        self._theme = "original"
+        self._duration_cache = {}
         self._player = PlayerCore(self)
         self._seeking = False
         self._last_folder = self._cfg.get("last_folder") or ""
@@ -317,7 +398,7 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._apply_config()
         self._refresh_recent_ui()
-        self.setStyleSheet(app_stylesheet())
+        self._set_theme(self._cfg.get("ui_theme", "original"))
         self._ready = True
         self.title_bar.set_maximized_state(self.isMaximized())
 
@@ -363,12 +444,21 @@ class MainWindow(QMainWindow):
         heading = QLabel("播放列表")
         heading.setObjectName("sidebarHeading")
         side_lay.addWidget(heading)
+        self._playlist_heading = heading
+        self._side_layout = side_lay
+        self.queue_header = QueueHeader(sidebar)
+        self.queue_header.hide()
+        self._matches = []
+        self._has_cue = False
+        self._search_keys = []
 
         self.lbl_playlist_count = QLabel("0 首 · 本地播放")
         self.lbl_playlist_count.setObjectName("subtitleLabel")
         side_lay.addWidget(self.lbl_playlist_count)
 
-        btn_row = QHBoxLayout()
+        self._import_bar = QWidget()
+        btn_row = QHBoxLayout(self._import_bar)
+        btn_row.setContentsMargins(0, 0, 0, 0)
         btn_row.setSpacing(8)
         self.btn_open_folder = QPushButton("📁 打开文件夹")
         self.btn_open_folder.setObjectName("primaryBtn")
@@ -376,7 +466,7 @@ class MainWindow(QMainWindow):
         self.btn_add_files.setObjectName("ghostBtn")
         btn_row.addWidget(self.btn_open_folder)
         btn_row.addWidget(self.btn_add_files)
-        side_lay.addLayout(btn_row)
+        side_lay.addWidget(self._import_bar)
 
         self.btn_clear = QPushButton("🗑 清空列表")
         self.btn_clear.setObjectName("ghostBtn")
@@ -415,6 +505,11 @@ class MainWindow(QMainWindow):
         )
         self.playlist.setItemDelegate(PlaylistDelegate(self.playlist))
         side_lay.addWidget(self.playlist, stretch=1)
+        self._no_matches = QLabel("没有匹配的歌曲")
+        self._no_matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._no_matches.setObjectName("noMatches")
+        side_lay.addWidget(self._no_matches, stretch=1)
+        self._no_matches.hide()
 
         root.addWidget(sidebar)
 
@@ -436,6 +531,8 @@ class MainWindow(QMainWindow):
         hint = QLabel("正在播放")
         hint.setObjectName("subtitleLabel")
         now_lay.addWidget(hint)
+        self._now_hint = hint
+        self._now_layout = now_lay
 
         self.lbl_now = ElideLabel("尚未选择曲目")
         self.lbl_now.setObjectName("nowPlaying")
@@ -466,7 +563,7 @@ class MainWindow(QMainWindow):
         self.lbl_pos = QLabel("0:00")
         self.lbl_pos.setObjectName("timeLabel")
         self.lbl_pos.setMinimumWidth(48)
-        self.slider_pos = QSlider(Qt.Orientation.Horizontal)
+        self.slider_pos = PlayerSlider()
         self.slider_pos.setRange(0, 0)
         self.slider_pos.setEnabled(False)
         self.lbl_dur = QLabel("0:00")
@@ -506,7 +603,7 @@ class MainWindow(QMainWindow):
         self.lbl_vol_icon = GlassButton("vol3", diameter=30, icon_size=19)
         self.lbl_vol_icon.setToolTip("静音 / 取消静音")
         self.lbl_vol_icon.clicked.connect(self._toggle_mute)
-        self.slider_vol = QSlider(Qt.Orientation.Horizontal)
+        self.slider_vol = PlayerSlider(volume=True)
         self.slider_vol.setObjectName("volumeSlider")
         self.slider_vol.setRange(0, 100)
         self.slider_vol.setValue(70)
@@ -518,11 +615,25 @@ class MainWindow(QMainWindow):
             self.slider_vol,
         )
         self.player_bar = bar
+        for button in (*bar.buttons, self.lbl_vol_icon):
+            button.setAccessibleName(button.toolTip())
 
         main_lay.addWidget(bar)
 
         root.addWidget(main, stretch=1)
         chrome_lay.addWidget(body, stretch=1)
+        self._theme_layout = (chrome_lay, root, main, main_lay, now_frame, fluid_card, prog_w, bar)
+        self.artwork = MusicArtwork(main)
+        self.artwork.setObjectName("musicArtwork")
+        self._art_layout = QVBoxLayout(self.artwork)
+        self._art_layout.setContentsMargins(28, 21, 28, 20)
+        self._duration_timer = QTimer(self)
+        self._duration_timer.setInterval(35)
+        self._duration_timer.timeout.connect(self._populate_visible_times)
+        self.playlist.verticalScrollBar().valueChanged.connect(self._schedule_visible_times)
+        self.artwork.hide()
+        self.artwork._timer.timeout.connect(self._pulse_controls)
+        self._player.bands_changed.connect(self.artwork.set_bands)
 
         # Hide native menu strip; menus live in custom title bar
         self.menuBar().hide()
@@ -532,6 +643,7 @@ class MainWindow(QMainWindow):
         self.status = QStatusBar()
         self.setStatusBar(self.status)
         self.status.showMessage("就绪 · 本地播放，不上传任何文件")
+        self.status.messageChanged.connect(self._sync_theme_status)
         self.toast = Toast(self)
 
     def _build_menu(self) -> None:
@@ -582,29 +694,335 @@ class MainWindow(QMainWindow):
         act_prev.triggered.connect(self._player.previous)
         play_menu.addAction(act_prev)
 
+        appearance_menu = menubar.addMenu("外观")
+        self._theme_actions = {}
+        aurora_menu = appearance_menu.addMenu("极光")
+        for key, (label, *_) in THEMES.items():
+            menu = aurora_menu if key in AURORAS else appearance_menu
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked=False, name=key: self._set_theme(name))
+            self._theme_actions[key] = action
+
+        aurora_menu.addSeparator()
+        self._next_aurora = aurora_menu.addAction("下一幅极光")
+        self._next_aurora.setShortcut(QKeySequence("Alt+Right"))
+        self._next_aurora.setAutoRepeat(False)
+        self._next_aurora.triggered.connect(self._cycle_aurora)
+        appearance_menu.addSeparator()
+        self._scenic = appearance_menu.addAction("隐藏浮动歌单")
+        self._scenic.setShortcut(QKeySequence("Ctrl+L"))
+        self._scenic.setCheckable(True)
+        self._scenic.toggled.connect(self._toggle_scenic)
+        self._find_song = QAction("搜索歌单", self)
+        self._find_song.setShortcut(QKeySequence("Ctrl+F"))
+        self._find_song.triggered.connect(self._start_search)
+        self.addAction(self._find_song)
+        self._motion_menu = appearance_menu.addMenu("动效强度")
+        self._motion_actions = {}
+        for name, value in (("静态", 0), ("柔和", .52), ("强烈", 1)):
+            action = self._motion_menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked=False, v=value: self._set_motion(v))
+            self._motion_actions[value] = action
+        self._set_motion(self._cfg.get("motion", 1))
         help_menu = menubar.addMenu("帮助")
         act_about = QAction("关于 Flash Music", self)
         act_about.triggered.connect(self._show_about)
         help_menu.addAction(act_about)
+
+    def _cycle_aurora(self):
+        index = AURORAS.index(self._theme) if self._theme in AURORAS else -1
+        self._set_theme(AURORAS[(index+1) % len(AURORAS)])
+
+    def _toggle_scenic(self, hidden):
+        if self._theme == "original":
+            return
+        self.player_bar.toggle_queue.setChecked(not hidden)
+        self.sidebar.setVisible(not hidden)
+        if hidden:
+            self._art_layout.setContentsMargins(self.artwork.inset(), 21, 28, 20)
+        else:
+            self.artwork.position_sidebar()
+            self._schedule_visible_times()
+        self.artwork.update()
+
+    def _pulse_controls(self):
+        if self._theme in AURORAS:
+            phase, energy = self.artwork.lighting()
+            self.player_bar.set_light(phase, energy)
+            self.btn_play.set_light(phase, energy)
+        if self._theme in AURORAS and self.playlist.isVisible():
+            self.playlist.setProperty("meter", self.artwork.meter())
+
+    def _set_motion(self, value):
+        if value not in (0, .52, 1):
+            value = 1
+        self.artwork.set_motion(value)
+        self._pulse_controls()
+        for intensity, action in self._motion_actions.items():
+            action.setChecked(value == intensity)
+        if self._ready:
+            self._save_state()
+
+    def _set_theme(self, theme: str) -> None:
+        if not isinstance(theme, str) or theme not in THEMES:
+            theme = "original"
+        original = theme == "original"
+        keep_hidden = self._scenic.isChecked() and self._theme in AURORAS and theme in AURORAS
+        if not keep_hidden:
+            self._scenic.setChecked(False)
+        self._scenic.setEnabled(theme in AURORAS)
+        self._theme = theme
+        self.title_bar.set_accent(THEMES[theme][1])
+        self.queue_header.show_search(False)
+        self._motion_menu.setEnabled(not original)
+        self._art_layout.setContentsMargins(28, 21, 28, 20)
+        chrome, split, main, layout, heading, fluid, progress, transport = self._theme_layout
+        for widget in (heading, fluid, self.artwork, progress, transport):
+            layout.removeWidget(widget)
+            chrome.removeWidget(widget)
+            self._art_layout.removeWidget(widget)
+        while self._art_layout.count():
+            self._art_layout.takeAt(0)
+        split.removeWidget(main)
+        split.removeWidget(self.sidebar)
+        split.setDirection(split.Direction.LeftToRight)
+
+        transport.setObjectName("playerBar" if original else "artTransport")
+        for button in (self.btn_shuffle, self.btn_prev, self.btn_play, self.btn_next, self.btn_repeat, self.lbl_vol_icon):
+            button.setProperty("artAccent", THEMES[theme][1])
+            button.update()
+        self._art_layout.removeWidget(self._import_bar)
+        self._side_layout.removeWidget(self._import_bar)
+        self._side_layout.removeWidget(self.queue_header)
+        hint = self._now_hint
+        hint.setVisible(original)
+        self._sync_theme_status(self.status.currentMessage())
+        self._playlist_heading.setVisible(original)
+        count = self.playlist.count()
+        self.lbl_playlist_count.setText(f"{count} 首 · 本地播放" if original else f"{count} 首")
+        self.lbl_playlist_count.setVisible(original)
+        self.btn_clear.setVisible(original)  # The File menu still has Clear Playlist.
+        self.btn_open_folder.setText("📁 打开文件夹" if original else "打开文件夹")
+        self.btn_add_files.setText("➕ 添加" if original else "＋ 添加")
+        self.btn_open_folder.setIcon(QIcon() if original else vector_icon("folder",17,QColor("#f3e6e7")))
+        self.artwork.set_sidebar(None)
+        self.sidebar.setProperty("overlayStyle", "" if original else theme)
+        self._import_bar.setObjectName("artImportBar" if not original else "")
+        self.lbl_pos.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        self.btn_open_folder.setToolTip("打开文件夹  Ctrl+O")
+        self.btn_add_files.setToolTip("添加文件  Ctrl+Shift+O")
+        if original:
+            self._side_layout.insertWidget(0, self._playlist_heading)
+            self._side_layout.insertWidget(1, self.lbl_playlist_count)
+            self._side_layout.setContentsMargins(14,18,14,14)
+            self._side_layout.setSpacing(10)
+            self._now_layout.setContentsMargins(20,14,20,14)
+        else:
+            self._side_layout.setContentsMargins(12, 12, 12, 12)
+            self._side_layout.setSpacing(8)
+            self._now_layout.setContentsMargins(15, 10, 12, 8)
+        transport.set_appearance(theme)
+        transport.toggle_queue.setChecked(not keep_hidden)
+        transport.set_light(0 if theme in AURORAS else None, 0)
+        self.btn_play.set_light(0 if theme in AURORAS else None, 0)
+        self._progress_padding(original)
+        if original:
+            self._side_layout.insertWidget(2, self._import_bar)
+            split.addWidget(self.sidebar)
+            split.addWidget(main, 1)
+            layout.setContentsMargins(20, 18, 20, 16)
+            layout.setSpacing(14)
+            for widget in (heading, fluid, progress, transport):
+                layout.addWidget(widget, int(widget is fluid))
+                widget.show()
+            self.artwork.hide()
+        else:
+            split.addWidget(main, 1)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            self.artwork.set_theme(theme)
+            layout.addWidget(self.artwork, 1)
+            self.artwork.set_sidebar(self.sidebar)
+            self._side_layout.insertWidget(0, self.queue_header)
+            self._side_layout.insertWidget(1, self._import_bar)
+            self._art_layout.addStretch()
+            self._art_layout.addWidget(heading)
+            heading.show()
+            self.artwork.show()
+            fluid.hide()
+            for widget in (progress, transport):
+                chrome.addWidget(widget)
+                widget.show()
+
+        self.sidebar.setVisible(not keep_hidden)
+        self._sync_queue()
+        self._resize_theme_sidebar()
+        if keep_hidden:
+            self._toggle_scenic(True)
+        self.playlist.setProperty("artTheme", theme)
+        self.playlist._relayout_rows()
+        self.playlist.viewport().update()
+        self._schedule_visible_times()
+        self.setStyleSheet(app_stylesheet() + ("" if original else themed_style(theme)))
+        for key, action in self._theme_actions.items():
+            action.setChecked(key == theme)
+        self.artwork.set_playing(self._player.is_playing)
+        QTimer.singleShot(0, self._reveal_current)
+        if self._ready:
+            self._save_state()
+
+    def _resize_theme_sidebar(self) -> None:
+        self.sidebar.setMinimumHeight(0)
+        self.sidebar.setMaximumHeight(16777215)
+        if self._theme == "original":
+            self.sidebar.setFixedWidth(max(290, min(360, int(self.width() * 0.3))))
+        else:
+            self.sidebar.setMinimumWidth(0)
+            self.sidebar.setMaximumWidth(16777215)
+            self.artwork.position_sidebar()
+        self.playlist.setMinimumHeight(180 if self._theme == "original" else 88)
+    def _sync_theme_status(self, message):
+        original = self._theme == "original"
+        self.status.setVisible(original)
+        if original or message.startswith(("就绪", "已恢复播放列表")):
+            message = ""
+        self.title_bar.set_feedback(message)
+
+    def _sync_queue(self):
+        floating = self._theme in AURORAS
+        count = self.playlist.count()
+        empty = not count
+        self.queue_header.setVisible(floating)
+        self.queue_header.count.setText(f"  {count} 首" if count else "")
+        for button in (self.queue_header.find, self.queue_header.folder, self.queue_header.add):
+            button.setVisible(not empty)
+        self._find_song.setEnabled(floating and not empty)
+        self._matches = []
+        self._import_bar.setVisible(not floating or empty)
+        self.playlist.setVisible(not floating or not empty)
+        self._no_matches.hide()
+        self._theme_layout[4].setVisible(self._theme == "original" or not empty)
+        self.sidebar.setProperty("emptyQueue", empty)
+        self.artwork.position_sidebar()
+
+    def _start_search(self):
+        if self._scenic.isChecked():
+            self._scenic.setChecked(False)
+        self.queue_header.show_search(True)
+
+    def _reveal_current(self):
+        i = self._player.current_index
+        if 0 <= i < self.playlist.count() and not self.playlist.isRowHidden(i):
+            self.playlist.scrollToItem(self.playlist.item(i))
+
+    def _filter_playlist(self, query):
+        words = query.casefold().split()
+        view = self.playlist
+        self._matches = []
+        view.setUpdatesEnabled(False)
+        try:
+            for i, text in enumerate(self._search_keys):
+                match = all(k in text for k in words)
+                if match:
+                    self._matches.append(i)
+                if not match and view.item(i).isSelected():
+                    view.item(i).setSelected(False)
+                if view.isRowHidden(i) == match:
+                    view.setRowHidden(i, not match)
+        finally:
+            view.setUpdatesEnabled(True)
+        self.btn_export_cue.setVisible(not words and self._has_cue)
+        no_hits = bool(words) and not self._matches
+        self._no_matches.setVisible(no_hits)
+        view.setVisible(not no_hits)
+        if words:
+            view.scrollToTop()
+        else:
+            self._reveal_current()
+        self._schedule_visible_times()
+
+    def _play_match(self):
+        if self.queue_header.search.text().strip() and self._matches:
+            self._on_item_activated(self.playlist.item(self._matches[0]))
+
+    def _progress_padding(self, original):
+        progress = self._theme_layout[6]
+        progress.setMinimumHeight(0 if original else 37)
+        pad = 6 if original else max(28, round((self.width()-2)*.037))
+        progress.layout().setContentsMargins(pad, 0 if original else 9, pad, 0)
+        progress.layout().setSpacing(12 if original else 20)
+
+    def _schedule_visible_times(self):
+        if self._theme != "original" and not self._duration_timer.isActive():
+            self._duration_timer.start()
+
+    def _populate_visible_times(self):
+        if self._theme == "original":
+            self._duration_timer.stop()
+            return
+        row = self.playlist.indexAt(QPoint(12, 3)).row()
+        visible = self.playlist.height() // 30 + 2
+        if self.queue_header.search.text().strip():
+            start = self._matches.index(row) if row in self._matches else 0
+            rows = self._matches[start:start+visible]
+        else:
+            first = max(0,row)
+            rows = range(first,min(self.playlist.count(), first+visible))
+        tracks = self._player.tracks
+        pending = 0
+        self.playlist.blockSignals(True)
+        try:
+            for i in rows:
+                item = self.playlist.item(i)
+                if item.data(Qt.ItemDataRole.UserRole + 3) or i >= len(tracks):
+                    continue
+                track = tracks[i]
+                if track.end_ms is not None:
+                    duration = track.end_ms - track.start_ms
+                else:
+                    if track.path not in self._duration_cache:
+                        try:
+                            from mutagen import File
+                            info = File(track.path)
+                            self._duration_cache[track.path] = int(info.info.length * 1000) if info else 0
+                        except Exception:
+                            self._duration_cache[track.path] = 0
+                        pending += 1
+                    duration = self._duration_cache[track.path] - track.start_ms
+                item.setData(Qt.ItemDataRole.UserRole + 3, format_ms(duration) if duration > 0 else "—")
+                if pending >= 2:
+                    return
+        finally:
+            self.playlist.blockSignals(False)
+        self._duration_timer.stop()
 
     def _connect_signals(self) -> None:
         self.btn_open_folder.clicked.connect(self.open_folder)
         self.btn_add_files.clicked.connect(self.add_files)
         self.btn_clear.clicked.connect(self.clear_playlist)
         self.btn_export_cue.clicked.connect(self.export_cue_mp3)
+        self.queue_header.folder.clicked.connect(self.open_folder)
+        self.queue_header.add.clicked.connect(self.add_files)
+        self.queue_header.search.textChanged.connect(self._filter_playlist)
+        self.queue_header.search.returnPressed.connect(self._play_match)
+        self.player_bar.picker.chosen.connect(self._set_theme)
+        self.player_bar.toggle_queue.clicked.connect(self._scenic.trigger)
         self.btn_play.clicked.connect(self._player.toggle_play)
         self.btn_next.clicked.connect(self._player.next)
         self.btn_prev.clicked.connect(self._player.previous)
         self.btn_shuffle.toggled.connect(self._on_shuffle_toggled)
         self.btn_repeat.clicked.connect(self._cycle_repeat)
 
-        self.playlist.itemDoubleClicked.connect(self._on_item_activated)
+        self.playlist.itemActivated.connect(self._on_item_activated)
         self.playlist.itemClicked.connect(self._on_item_clicked)
         self.playlist.customContextMenuRequested.connect(self._on_playlist_context)
 
         self.slider_pos.sliderPressed.connect(self._on_seek_press)
         self.slider_pos.sliderReleased.connect(self._on_seek_release)
         self.slider_pos.sliderMoved.connect(self._on_seek_moved)
+        self.slider_pos.seekRequested.connect(self._commit_seek)
 
         self.slider_vol.valueChanged.connect(self._on_vol_changed)
 
@@ -624,6 +1042,7 @@ class MainWindow(QMainWindow):
         self.slider_vol.blockSignals(True)
         self.slider_vol.setValue(int(round(vol * 100)))
         self.slider_vol.blockSignals(False)
+        self.player_bar.percent.setText(f"{self.slider_vol.value()}%")
         self._player.set_volume(vol)
         self._update_vol_icon(vol)
 
@@ -636,6 +1055,7 @@ class MainWindow(QMainWindow):
         repeat = self._cfg.get("repeat") or "off"
         self._player.set_repeat(repeat)
         self._update_repeat_ui(repeat)
+        self.btn_shuffle.setToolTip("随机播放 · 开" if shuffle else "随机播放 · 关")
 
         geo = self._cfg.get("geometry")
         if isinstance(geo, list) and len(geo) == 4:
@@ -729,6 +1149,8 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _refresh_playlist(self) -> None:
+        self.queue_header.show_search(False)
+        self._search_keys = []
         self.playlist.blockSignals(True)
         self.playlist.clear()
         tracks = self._player.tracks
@@ -742,10 +1164,13 @@ class MainWindow(QMainWindow):
                 tip_lines.append(f"CUE {track.start_ms}ms" + (f" → {track.end_ms}ms" if track.end_ms is not None else ""))
             item.setToolTip("\n".join(tip_lines))
             self.playlist.addItem(item)
+            self._search_keys.append(f"{item.text()} {track.artist or ''}".casefold())
         self.playlist.blockSignals(False)
+        self._sync_queue()
         n = len(tracks)
-        self.lbl_playlist_count.setText(f"{n} 首 · 本地播放")
+        self.lbl_playlist_count.setText(f"{n} 首 · 本地播放" if self._theme == "original" else f"{n} 首")
         self._update_export_button()
+        self._schedule_visible_times()
         idx = self._player.current_index
         if 0 <= idx < self.playlist.count():
             self.playlist.setCurrentRow(idx)
@@ -754,8 +1179,11 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _on_item_activated(self, item: QListWidgetItem) -> None:
         idx = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(idx, int):
-            self._player.play_index(idx, autoplay=True)
+        if isinstance(idx, int) and not item.isHidden():
+            if idx != self._player.current_index:
+                self._player.play_index(idx, autoplay=True)
+            elif not self._player.is_playing:
+                self._player.play()
 
     @Slot(object)
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
@@ -771,13 +1199,19 @@ class MainWindow(QMainWindow):
 
     @Slot(int)
     def _on_track_changed(self, index: int) -> None:
+        self._seeking = False
+        if self.slider_pos.isSliderDown():
+            self.slider_pos.setSliderDown(False)
+        self.playlist.setProperty("playingRow", index)
+        self.playlist.viewport().update()
         track = self._player.current_track
         if track is None:
             self.lbl_now.setText("尚未选择曲目")
             self.lbl_meta.setText("")
             self.lbl_now.setToolTip("")
             self.lbl_meta.setToolTip("")
-            self.slider_pos.setEnabled(False)
+            self._on_duration(0)
+            self._on_position(0)
             return
         self.lbl_now.setText(track.title)
         meta_parts = [p for p in (track.artist, getattr(track, "album", "")) if p]
@@ -785,7 +1219,7 @@ class MainWindow(QMainWindow):
         tip = f"{track.title}\n{' · '.join(meta_parts)}\n{track.path}".replace("\n\n", "\n")
         self.lbl_now.setToolTip(tip)
         self.lbl_meta.setToolTip(tip)
-        if 0 <= index < self.playlist.count():
+        if 0 <= index < self.playlist.count() and not self.playlist.isRowHidden(index):
             self.playlist.blockSignals(True)
             self.playlist.setCurrentRow(index)
             self.playlist.scrollToItem(self.playlist.item(index))
@@ -805,9 +1239,19 @@ class MainWindow(QMainWindow):
         self.slider_pos.setRange(0, max(0, dur))
         self.slider_pos.setEnabled(dur > 0)
         self.lbl_dur.setText(format_ms(dur))
+        for label in (self.lbl_pos, self.lbl_dur):
+            label.setMinimumWidth(max(48,label.fontMetrics().horizontalAdvance(format_ms(dur))+4))
+        item = self.playlist.item(self._player.current_index)
+        if item is not None and dur > 0:
+            item.setData(Qt.ItemDataRole.UserRole + 3, format_ms(dur))
 
     @Slot(str)
     def _on_play_state(self, state: str) -> None:
+        self.artwork.set_playing(state == "playing")
+        self.playlist.setProperty("isPlaying", state == "playing")
+        self.playlist.viewport().update()
+        self.btn_play.setToolTip("暂停  空格" if state == "playing" else "播放  空格")
+        self.btn_play.setAccessibleName(self.btn_play.toolTip())
         if state == "playing":
             self.btn_play.setText("⏸")
             if hasattr(self, "fluid"):
@@ -839,8 +1283,16 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_seek_release(self) -> None:
-        self._player.seek(self.slider_pos.value())
+        if not self._seeking:
+            return
         self._seeking = False
+        self._commit_seek(self.slider_pos.value())
+
+    @Slot(int)
+    def _commit_seek(self, value):
+        if self._player.current_track is not None and self.slider_pos.isEnabled():
+            self.lbl_pos.setText(format_ms(value))
+            self._player.seek(value)
 
     @Slot(int)
     def _on_seek_moved(self, value: int) -> None:
@@ -996,10 +1448,10 @@ class MainWindow(QMainWindow):
     def _update_export_button(self) -> None:
         if not hasattr(self, "btn_export_cue"):
             return
-        has = playlist_has_cue_export(self._player.tracks)
+        self._has_cue = playlist_has_cue_export(self._player.tracks)
         busy = self._export_worker is not None and self._export_worker.isRunning()
-        self.btn_export_cue.setVisible(has)
-        self.btn_export_cue.setEnabled(has and not busy)
+        self.btn_export_cue.setVisible(self._has_cue and not self.queue_header.search.text().strip())
+        self.btn_export_cue.setEnabled(self._has_cue and not busy)
 
     def _ask_export_dir(self, what: str, fallback: str) -> tuple[bool, str | None]:
         """Confirm dialog: 导出 / 选择文件夹… / 取消. Returns (go, out_dir);
@@ -1085,8 +1537,8 @@ class MainWindow(QMainWindow):
     # ---- playlist context menu / per-track export ----
 
     def _selected_rows(self) -> list[int]:
-        rows = sorted({self.playlist.row(it) for it in self.playlist.selectedItems()})
-        return [r for r in rows if 0 <= r < len(self._player.tracks)]
+        rows = sorted({self.playlist.row(it) for it in self.playlist.selectedItems() if not it.isHidden()})
+        return [r for r in rows if 0 <= r < self._player.track_count]
 
     def _build_playlist_menu(self, rows: list[int]) -> QMenu:
         menu = QMenu(self)
@@ -1285,6 +1737,8 @@ class MainWindow(QMainWindow):
             "last_folder": self._last_folder,
             "recent_paths": list(self._recent_paths)[:3],
             "last_export_dir": self._last_export_dir,
+            "ui_theme": self._theme,
+            "motion": self.artwork.motion,
             "geometry": [geo.x(), geo.y(), geo.width(), geo.height()],
         }
         save_config(data)
@@ -1297,9 +1751,10 @@ class MainWindow(QMainWindow):
             self.toast.reposition()
         sb = getattr(self, "sidebar", None)
         if sb is not None:
-            w = max(290, min(360, int(self.width() * 0.3)))
-            if sb.width() != w:
-                sb.setFixedWidth(w)
+            self._resize_theme_sidebar()
+        if hasattr(self, "_theme_layout"):
+            self._progress_padding(self._theme == "original")
+            self._schedule_visible_times()
 
     def save_on_exit(self) -> None:
         """Idempotent final save (closeEvent and QApplication.aboutToQuit)."""

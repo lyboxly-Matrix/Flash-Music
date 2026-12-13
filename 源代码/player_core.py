@@ -22,6 +22,7 @@ from PySide6.QtMultimedia import (
 )
 
 from mf_backend import MFAudioOutput, MFPlayer
+from metadata_text import read_metadata
 
 
 AUDIO_EXTENSIONS = {".mp3", ".flac", ".wav", ".m4a", ".ogg", ".aac", ".wma"}
@@ -172,29 +173,6 @@ def parse_cue_file(cue_path: str) -> list[dict[str, Any]]:
     ]
 
 
-def read_metadata(path: str) -> tuple[str, str]:
-    """Return (title, artist). Falls back to filename if mutagen missing/fails."""
-    name = Path(path).stem
-    try:
-        from mutagen import File as MutagenFile  # type: ignore
-
-        audio = MutagenFile(path, easy=True)
-        if audio is None:
-            return name, ""
-        title = ""
-        artist = ""
-        if hasattr(audio, "tags") and audio.tags:
-            t = audio.tags.get("title")
-            a = audio.tags.get("artist")
-            if t:
-                title = str(t[0]) if isinstance(t, list) else str(t)
-            if a:
-                artist = str(a[0]) if isinstance(a, list) else str(a)
-        if not title:
-            title = name
-        return title, artist
-    except Exception:
-        return name, ""
 
 
 @dataclass

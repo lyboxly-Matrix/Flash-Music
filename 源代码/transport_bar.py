@@ -10,9 +10,12 @@ transport group + volume icon always fit.
 from __future__ import annotations
 
 from typing import Sequence
+from math import sin
 
-from PySide6.QtCore import QRect, QSize
-from PySide6.QtWidgets import QFrame, QSizePolicy, QWidget
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QPainter, QRadialGradient, QColor
+from PySide6.QtWidgets import QFrame, QSizePolicy, QWidget, QLabel
+from scene_controls import ScenePicker, tool
 
 
 class TransportBar(QFrame):
@@ -30,6 +33,19 @@ class TransportBar(QFrame):
         self.setObjectName("playerBar")
         self.setFixedHeight(self.HEIGHT)
         self.buttons = list(buttons)
+        self._art = False
+        self.picker = ScenePicker(self)
+        self.toggle_queue = tool(self, "queue", "显示或隐藏歌单  Ctrl+L")
+        self.toggle_queue.setCheckable(True)
+        self.percent = QLabel(self)
+        self.percent.setObjectName("volumeValue")
+        self.percent.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.percent.setText(f"{slider.value()}%")
+        slider.valueChanged.connect(lambda v: self.percent.setText(f"{v}%"))
+        self.picker.hide()
+        self.toggle_queue.hide()
+        self.percent.hide()
+        self._light = None
         self.vol_btn = vol_btn
         self.slider = slider
         for w in self.buttons + [vol_btn, slider]:
@@ -58,7 +74,41 @@ class TransportBar(QFrame):
         return QRect(b0.x(), 0, b1.x() + b1.width() - b0.x(), self.height())
 
     def layout_items(self) -> list[QWidget]:
-        return self.buttons + [self.vol_btn, self.slider]
+        return self.buttons + [self.vol_btn, self.slider, self.picker, self.percent, self.toggle_queue]
+
+    def set_light(self, phase, beat):
+        self._light = phase
+        self._beat = beat
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._light is not None:
+            p = QPainter(self)
+            p.scale(1, .36)
+            palette = {"#ec7491": ("#90436f", "#c24f63", "#505a9e"),
+                       "#c08ffd": ("#6348ae", "#b14db0", "#5e63ae")}
+            colors = palette.get(self.buttons[2].property("artAccent"), ("#1a799d", "#299d88", "#3e74a1"))
+            for x, color in zip((.24, .48, .78), colors):
+                tint = QColor(color)
+                tint.setAlpha(int(44 + 50 * self._beat))
+                glow = QRadialGradient(self.width() * (x + .12*sin(self._light + x*6)),
+                                       self.height() * 2.7, min(self.width() * .28, self.height()*2.65))
+                glow.setColorAt(0, tint)
+                tint.setAlpha(0)
+                glow.setColorAt(1, tint)
+                p.fillRect(0, 0, self.width(), self.height()*3, glow)
+            p.end()
+
+    def set_appearance(self, theme: str) -> None:
+        self._art = theme != "original"
+        if self._art:
+            self.picker.select(theme)
+        self.picker.setVisible(self._art)
+        self.toggle_queue.setVisible(self._art)
+        self.percent.setVisible(self._art)
+        self.setFixedHeight(83 if self._art else self.HEIGHT)
+        self.relayout()
 
     # layout ------------------------------------------------------------------
     def resizeEvent(self, e) -> None:  # noqa: N802
@@ -71,6 +121,26 @@ class TransportBar(QFrame):
 
     def relayout(self) -> None:
         W, H = self.width(), self.height()
+        if self._art:
+            inset = max(28, round(W * .037))
+            gap = max(14, min(36, round(W*.021)))
+            center_width = sum(b.width() for b in self.buttons) + gap*4
+            x = (W - center_width) // 2
+            for button in self.buttons:
+                button.move(x, (H - button.height()) // 2)
+                x += button.width() + gap
+            self.picker.move(inset - 6, (H-self.picker.height())//2)
+            right = W - inset
+            if not self.toggle_queue.isHidden():
+                self.toggle_queue.move(right-29, (H-32)//2)
+                right -= 48
+            self.percent.setGeometry(right-40, (H-24)//2, 40, 24)
+            slider_w = min(132, max(80, round(W*.098)))
+            left = right - 49 - slider_w
+            self.slider.setGeometry(left, (H-self._slider_h)//2, slider_w, self._slider_h)
+            self.vol_btn.move(left - self.vol_btn.width()-6, (H-self.vol_btn.height())//2)
+            self.slider.show()
+            return
         tw = self.transport_width()
         vw = self.vol_btn.width()
         x0 = (W - tw) // 2

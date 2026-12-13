@@ -9,3 +9,4 @@ winrt-Windows.Media.Core>=3.0
 winrt-Windows.Media.Playback>=3.0
 winrt-Windows.Storage>=3.0
 winrt-Windows.Storage.Streams>=3.0
+Pillow>=10.0

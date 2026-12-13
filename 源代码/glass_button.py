@@ -20,6 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
+    QConicalGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -57,11 +58,13 @@ def icon_paths(name: str) -> tuple[QPainterPath, QPainterPath]:
         fill.addRoundedRect(QRectF(6.0, 4.8, 4.2, 14.4), 1.3, 1.3)
         fill.addRoundedRect(QRectF(13.8, 4.8, 4.2, 14.4), 1.3, 1.3)
     elif name == "backward":
-        _tri(fill, [(11.6, 6.6), (3.6, 12.0), (11.6, 17.4)])
-        _tri(fill, [(20.4, 6.6), (12.4, 12.0), (20.4, 17.4)])
+        _tri(fill, [(18.5, 5.8), (8.4, 12), (18.5, 18.2)])
+        stroke.moveTo(5.2, 5.5)
+        stroke.lineTo(5.2, 18.5)
     elif name == "forward":
-        _tri(fill, [(12.4, 6.6), (20.4, 12.0), (12.4, 17.4)])
-        _tri(fill, [(3.6, 6.6), (11.6, 12.0), (3.6, 17.4)])
+        _tri(fill, [(5.5, 5.8), (15.6, 12), (5.5, 18.2)])
+        stroke.moveTo(18.8, 5.5)
+        stroke.lineTo(18.8, 18.5)
     elif name == "shuffle":
         stroke.moveTo(3.5, 7.5); stroke.lineTo(6.8, 7.5)
         stroke.cubicTo(11.0, 7.5, 12.5, 16.5, 16.8, 16.5); stroke.lineTo(20.0, 16.5)
@@ -153,6 +156,8 @@ class GlassButton(QAbstractButton):
         super().__init__(parent)
         self._icon = icon
         self.primary = primary
+        self._light_phase = None
+        self._light_energy = 0.0
         self.diameter = diameter
         self.icon_size = icon_size
         pad = 6 if primary else 3  # play 64x64, secondary 44x44, volume 36x36
@@ -180,6 +185,11 @@ class GlassButton(QAbstractButton):
         self.toggled.connect(lambda _c: self.update())
 
     # ---- API ----
+    def set_light(self, phase, energy):
+        self._light_phase = phase
+        self._light_energy = energy
+        self.update()
+
     def set_icon(self, name: str) -> None:
         if name != self._icon:
             self._icon = name
@@ -341,32 +351,50 @@ class GlassButton(QAbstractButton):
             p.restore()
         self._paint_ripple(p, R * squish)
         on = self.isCheckable() and self.isChecked()
-        col = QColor(ACCENT) if on else (ICON_HOVER if b > 0.3 else ICON)
+        active = QColor(self.property("artAccent") or ACCENT)
+        if active.lightness() < 135:
+            active = active.lighter(155)
+        col = active if on else (ICON_HOVER if b > 0.3 else ICON)
         size = self.icon_size * self._iconk.x * squish
         draw_icon(p, self._icon, center, size, col)
         if on:  # Apple-style state dot
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(ACCENT)
+            p.setBrush(active)
             p.drawEllipse(QPointF(center.x(), center.y() + R - 3.0), 2.2, 2.2)
 
     def _paint_primary(self, p: QPainter, center: QPointF, squish: float) -> None:
+        accent = self.property("artAccent")
         b = max(0.0, self._blob.x)
         R = self.diameter / 2.0 * squish * (1.0 + 0.06 * b)
         # soft outer glow
         gr = min(self.width(), self.height()) / 2.0 - 0.5  # stay inside widget
         glow = QRadialGradient(center.x(), center.y() + 1, gr)
-        glow.setColorAt(0.0, QColor(129, 140, 248, int(90 + 50 * b)))
-        glow.setColorAt(R / gr * 0.92, QColor(129, 140, 248, int(70 + 50 * b)))
-        glow.setColorAt(1.0, QColor(129, 140, 248, 0))
+        tint = QColor(accent) if accent else QColor(129, 140, 248)
+        tint.setAlpha(min(255, int(90 + 50*b + 50*self._light_energy)))
+        glow.setColorAt(0.0, tint)
+        tint.setAlpha(min(255, int(70 + 50*b + 38*self._light_energy)))
+        glow.setColorAt(R / gr * .92, tint)
+        tint.setAlpha(0)
+        glow.setColorAt(1.0, tint)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(glow)
         p.drawEllipse(center, gr, gr)
         # gradient glass orb (wobbles slightly while springing)
         orb = self._blob_path(center, R, min(0.22, abs(self._blob.v) * 0.05 + abs(self._press.v) * 0.03))
         g = QLinearGradient(center.x() - R, center.y() - R, center.x() + R, center.y() + R)
-        g.setColorAt(0.0, QColor(34, 211, 238))
-        g.setColorAt(0.5, QColor(99, 102, 241))
-        g.setColorAt(1.0, QColor(168, 85, 247))
+        if accent == "#ec7491":
+            for stop, color in ((0, "#ffe7b9"), (.28, "#f98684"), (.58, "#b03560"), (1, "#735699")):
+                g.setColorAt(stop, QColor(color))
+        elif accent == "#c08ffd":
+            for stop, color in ((0, "#f6e4ff"), (.32, "#b69bef"), (.62, "#7a46ae"), (1, "#efa3da")):
+                g.setColorAt(stop, QColor(color))
+        elif accent == "#55debd":
+            for stop, color in ((0, "#abffff"), (.24, "#35c9b4"), (.5, "#137f8e"), (.8, "#205a74"), (1, "#afffeb")):
+                g.setColorAt(stop, QColor(color))
+        else:
+            g.setColorAt(0.0, QColor(34, 211, 238))
+            g.setColorAt(0.5, QColor(99, 102, 241))
+            g.setColorAt(1.0, QColor(168, 85, 247))
         p.setBrush(g)
         p.setPen(QPen(QColor(255, 255, 255, 70), 1.0))
         p.drawPath(orb)
@@ -393,6 +421,15 @@ class GlassButton(QAbstractButton):
             p.setBrush(hl)
             p.drawEllipse(self._hl, R * 0.8, R * 0.8)
         p.restore()
+        if self._light_phase is not None:
+            # A moving specular rim on the glass, clear of the play glyph.
+            rim = QConicalGradient(center, 60 + 48*math.sin(.66*self._light_phase))
+            for stop, alpha in ((0, 235), (.13, 58), (.37, 16), (.52, 188),
+                                (.68, 42), (.84, 24), (1, 235)):
+                rim.setColorAt(stop, QColor(237, 252, 255, alpha))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(rim, 1.45))
+            p.drawPath(orb)
         self._paint_ripple(p, R)
         size = self.icon_size * self._iconk.x * squish
         off = 1.2 if self._icon == "play" else 0.0  # optical centring

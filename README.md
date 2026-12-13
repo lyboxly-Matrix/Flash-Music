@@ -6,6 +6,8 @@
 
 [下载 Windows 版本](https://github.com/lyboxly-Matrix/Flash-Music/releases) · [亮点](#项目亮点) · [快速上手](#快速上手) · [使用与开发](#使用与开发) · [反馈问题](https://github.com/lyboxly-Matrix/Flash-Music/issues)
 
+**极光版** 支持在原版界面和四款动态极光风景之间切换。下图和操作说明以原版界面为例。
+
 ![Flash-Music 真实操作界面与功能编号](ui-overview.png)
 
 > 截图来自实际运行的 Windows 发布版；文档、视频和音频均为原创演示素材。编号为介绍标注。

@@ -13,7 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-os.environ["FLASHMUSIC_CONFIG_DIR"] = tempfile.mkdtemp(prefix="fm_layout_cfg_")
+_config = tempfile.TemporaryDirectory(prefix="fm_layout_cfg_")
+os.environ["FLASHMUSIC_CONFIG_DIR"] = _config.name
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PySide6.QtCore import Qt  # noqa: E402
@@ -44,7 +45,7 @@ def main() -> int:
         bar = win.player_bar
         items = [w for w in bar.layout_items() if w.isVisible()]
         names = {id(w): n for w, n in zip(bar.layout_items(),
-                 ["shuffle", "prev", "play", "next", "repeat", "volume", "slider"])}
+                 ["shuffle", "prev", "play", "next", "repeat", "volume", "slider", "picker", "percent", "queue"])}
         problems = []
         for i, a in enumerate(items):
             ra = a.geometry()
@@ -91,6 +92,14 @@ def main() -> int:
         win.showNormal()
         win.resize(w, h)
         results.append(check(f"{w}x{h}"))
+    for scene in appmod.THEMES:
+        if scene == "original":
+            continue
+        win._set_theme(scene)
+        for width, height in ((1000,680),(1600,900)):
+            win.resize(width,height)
+            results.append(check(f"{scene} {width}x{height}"))
+    win._set_theme("original")
     win.showMaximized()
     results.append(check("maximized"))
     win.showNormal()

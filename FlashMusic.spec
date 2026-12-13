@@ -11,7 +11,7 @@ a = Analysis(
     ['源代码/main.py'],
     pathex=['源代码'],
     binaries=_winrt_bins,
-    datas=_winrt_datas,
+    datas=_winrt_datas + [*[(f"源代码/theme_assets/{name}.png", "theme_assets") for name in ("aurora", "forest", "coast", "ruby")]],
     hiddenimports=_winrt_hidden + [
         'mutagen',
         'mutagen.id3',
@@ -24,6 +24,7 @@ a = Analysis(
         'theme',
         'player_core',
         'mf_backend',
+        'metadata_text',
         'config',
         'title_bar',
         'cue_export',

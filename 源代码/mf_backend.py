@@ -29,6 +29,24 @@ from winrt.windows.media.playback import MediaPlayer, MediaPlaybackState
 PS = QMediaPlayer.PlaybackState
 MS = QMediaPlayer.MediaStatus
 
+
+def _make_source(url: QUrl):
+    """MF's file:// URI loader rejects non-ASCII paths (e.g. F:\\\u97f3\u4e50) with
+    SourceNotSupported, so local files go through StorageFile instead."""
+    if url.isLocalFile():
+        try:
+            import asyncio
+            from winrt.windows.storage import StorageFile
+
+            async def _get(path):
+                return await StorageFile.get_file_from_path_async(path)
+
+            path = url.toLocalFile().replace("/", "\\")
+            return MediaSource.create_from_storage_file(asyncio.run(_get(path)))
+        except Exception:
+            pass
+    return MediaSource.create_from_uri(Uri(url.toString(QUrl.ComponentFormattingOption.FullyEncoded)))
+
 VIS_RATE = 11025
 VIS_WINDOW = 2048
 
@@ -126,7 +144,7 @@ class MFPlayer(QObject):
             self._set_status(MS.NoMedia)
             return
         self._set_status(MS.LoadingMedia)
-        self._mp.source = MediaSource.create_from_uri(Uri(url.toString(QUrl.ComponentFormattingOption.FullyEncoded)))
+        self._mp.source = _make_source(url)
         self._start_decoder(url.toLocalFile())
 
     def play(self) -> None:
