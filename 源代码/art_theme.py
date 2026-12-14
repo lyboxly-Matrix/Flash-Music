@@ -4,6 +4,7 @@ from time import monotonic
 
 import numpy as np
 from aurora_layer import AuroraLayer
+from nebula_layer import NebulaLayer
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
@@ -13,7 +14,17 @@ from PySide6.QtWidgets import QWidget
 
 AURORAS = ("aurora", "forest", "coast", "ruby")
 
+NEBULAE = ("tarantula", "carina", "reef", "pillars", "cliffs", "vela", "trio")
+SCENES = AURORAS + NEBULAE
+
 THEMES = {
+    "tarantula": ("蜘蛛星云", "#a3caff", "#0a101f", "#263552", "#cad9ef"),
+    "carina": ("船底座星云", "#ffd097", "#18120e", "#493429", "#e9d5bc"),
+    "pillars": ("创生之柱", "#ffcf76", "#0e1322", "#3c3a50", "#ede1cc"),
+    "cliffs": ("宇宙悬崖", "#82dfff", "#081423", "#193651", "#d4e6fc"),
+    "vela": ("船帆座遗迹", "#f5a1cf", "#150f20", "#422d47", "#efd7eb"),
+    "trio": ("三大星云", "#ffc39e", "#191419", "#4b3335", "#f3ded3"),
+    "reef": ("宇宙礁", "#ff9ab3", "#140e1d", "#44263e", "#edd0e5"),
     "original": ("原版", "", "", "", ""),
     "aurora": ("极光峡湾", "#55debd", "#08151d", "#1a3840", "#c1dfde"),
     "forest": ("紫夜雪林", "#c08ffd", "#121027", "#302842", "#ebd9fa"),
@@ -91,7 +102,7 @@ class MusicArtwork(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if (self._playing or self.theme in AURORAS) and self.motion:
+        if (self._playing or self.theme in SCENES) and self.motion:
             self._timer.start(33)
 
     def hideEvent(self, event):
@@ -127,14 +138,18 @@ class MusicArtwork(QWidget):
         top = min(h - 350, round(h * .05))
         bottom = round(h * .05)
         right_margin = inset if self._sidebar.isHidden() else width + inset*2
-        self.layout().setContentsMargins(max(12, round(w*.037)-15), 21, right_margin, 20)
+        left = self.theme == "pillars"
+        side_x = inset if left else w-width-inset
+        text_margin = max(12, round(w*.037)-15)
+        self.layout().setContentsMargins(right_margin if left else text_margin, 21,
+                                        text_margin if left else right_margin, 20)
         if self._sidebar.property("emptyQueue"):
-            self._sidebar.setGeometry(w-width-inset,top,width,102)
+            self._sidebar.setGeometry(side_x,top,width,102)
         else:
-            self._sidebar.setGeometry(w-width-inset,top,width,h-top-bottom)
+            self._sidebar.setGeometry(side_x,top,width,h-top-bottom)
 
     def resizeEvent(self, event):
-        if self.theme not in AURORAS:
+        if self.theme not in SCENES:
             self._surface = None
         self.position_sidebar()
         super().resizeEvent(event)
@@ -147,7 +162,7 @@ class MusicArtwork(QWidget):
         attack = max(0.0, float(bass - self._bass_floor) - 0.07)
         self._beat = max(self._beat * 0.82, attack * min(2.2, level * 13))
         self._bass_floor += (bass - self._bass_floor) * 0.10
-        if self.theme in AURORAS:
+        if self.theme in SCENES:
             now = monotonic()
             dt = min(.07, now - self._clock)
             self._clock = now
@@ -181,7 +196,7 @@ class MusicArtwork(QWidget):
                                Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         p.drawImage(sample, blurred)
         tint = QColor(THEMES[self.theme][2])
-        tint.setAlpha(165 if self.theme in AURORAS else 155)
+        tint.setAlpha(165 if self.theme in SCENES else 155)
         p.fillPath(path, tint)
         sheen = QLinearGradient(rect.topLeft(), rect.bottomRight())
         sheen.setColorAt(0, QColor(215, 232, 255, 41))
@@ -211,7 +226,8 @@ class MusicArtwork(QWidget):
 
     def _landscape(self):
         if self._surface is None:
-            self._surface = AuroraLayer(self.image, self.theme)
+            layer = NebulaLayer if self.theme in NEBULAE else AuroraLayer
+            self._surface = layer(self.image, self.theme)
         return self._surface.render(self._phase, self.motion, self._swell)
 
     def paintEvent(self, event):
@@ -227,8 +243,22 @@ class MusicArtwork(QWidget):
         scale = max(.82, min(1.18, w / (2*h)))
         cw = min(image.width(), image.height()*w/h/scale)
         ch = min(image.height(), image.width()*h/w*scale)
-        crop = QRectF((image.width()-cw)*.34, (image.height()-ch)*.54, cw, ch)
-        painter.drawImage(QRectF(self.rect()), image, crop)
+        if self.theme in ("cliffs", "pillars", "vela", "trio"):
+            # Uniform cover, including the very top of the first pillar.
+            cw = min(image.width(), image.height()*w/h)
+            ch = min(image.height(), image.width()*h/w)
+            focus = {"pillars": (.82,0), "cliffs": (.46,.47), "vela": (.47,.46), "trio": (.5,.5)}
+            fx,fy = focus[self.theme]
+            crop = QRectF((image.width()-cw)*fx, (image.height()-ch)*fy, cw, ch)
+        else:
+            crop = QRectF((image.width()-cw)*.34, (image.height()-ch)*.54, cw, ch)
+        target = QRectF(self.rect())
+        if self.theme == "trio" and self._sidebar is not None and self._sidebar.isHidden():
+            crop = QRectF(image.rect())
+            factor = min(w/image.width(),h/image.height())
+            target.setSize(crop.size()*factor)
+            target.moveCenter(QRectF(self.rect()).center())
+        painter.drawImage(target, image, crop)
         shade = QLinearGradient(0, h * 0.64, 0, h)
         shade.setColorAt(0, QColor(0, 0, 0, 0))
         shade.setColorAt(1, QColor(5, 5, 10, 210))
@@ -310,7 +340,7 @@ def themed_style(theme):
         QMenuBar#titleMenuBar::item:selected {background: rgba(92,218,188,43);color:white;}
         QMenu::item:selected {background: #1a534f;}
 
-    """ if theme in AURORAS else "")
+    """ if theme in SCENES else "")
 
     if theme == "forest":
         style = (style.replace("#48bacc", "#8477dd").replace("#5fedc2", "#c28aed")
@@ -320,4 +350,12 @@ def themed_style(theme):
         style = (style.replace("#48bacc", "#9277cc").replace("#5fedc2", "#ef6084")
                  .replace("#a2f5b1", "#ff9a91").replace("#dcffed", "#ffdfca")
                  .replace("#08151d", base).replace("#1a534f", "#643044"))
+    if theme in NEBULAE:
+        start, end = {"tarantula": ("#6a91fa","#f5ccb4"), "carina": ("#e38c56","#bdece1"),
+                      "pillars": ("#659dfa","#ffedb1"), "cliffs": ("#607eff","#ffc07c"),
+                      "vela": ("#7abaff","#fc937e"), "trio": ("#cb7486","#ffe8bf"),
+                      "reef": ("#548cff","#ffba83")}[theme]
+        for old, new in zip(("#48bacc","#5fedc2","#a2f5b1","#dcffed","#08151d","#1a534f"),
+                            (start,accent,end,muted,base,surface)):
+            style = style.replace(old,new)
     return style

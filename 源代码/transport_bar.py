@@ -86,7 +86,14 @@ class TransportBar(QFrame):
         if self._light is not None:
             p = QPainter(self)
             p.scale(1, .36)
-            palette = {"#ec7491": ("#90436f", "#c24f63", "#505a9e"),
+            palette = {"#a3caff": ("#436eac","#738dcc","#8d5852"),
+                       "#ffd097": ("#cd7635","#ac7136","#468885"),
+                       "#ffcf76": ("#4368ac","#cb8840","#ab8253"),
+                       "#82dfff": ("#4768ad","#3c94bc","#bf773e"),
+                       "#f5a1cf": ("#448ec9","#ab618f","#ae557b"),
+                       "#ffc39e": ("#a25856","#b77656","#9b454e"),
+                       "#ff9ab3": ("#495ace","#c04e68","#754b97"),
+                       "#ec7491": ("#90436f", "#c24f63", "#505a9e"),
                        "#c08ffd": ("#6348ae", "#b14db0", "#5e63ae")}
             colors = palette.get(self.buttons[2].property("artAccent"), ("#1a799d", "#299d88", "#3e74a1"))
             for x, color in zip((.24, .48, .78), colors):

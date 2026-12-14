@@ -57,7 +57,7 @@ from cue_export import (
 )
 from toast import Toast, vector_icon
 from fluid_visual import FluidVisual
-from art_theme import AURORAS, MusicArtwork, THEMES, themed_style
+from art_theme import AURORAS, NEBULAE, SCENES, MusicArtwork, THEMES, themed_style
 from glass_button import GlassButton
 from transport_bar import TransportBar
 from player_slider import PlayerSlider
@@ -697,18 +697,19 @@ class MainWindow(QMainWindow):
         appearance_menu = menubar.addMenu("外观")
         self._theme_actions = {}
         aurora_menu = appearance_menu.addMenu("极光")
+        nebula_menu = appearance_menu.addMenu("星云")
         for key, (label, *_) in THEMES.items():
-            menu = aurora_menu if key in AURORAS else appearance_menu
+            menu = nebula_menu if key in NEBULAE else aurora_menu if key in AURORAS else appearance_menu
             action = menu.addAction(label)
             action.setCheckable(True)
             action.triggered.connect(lambda checked=False, name=key: self._set_theme(name))
             self._theme_actions[key] = action
 
-        aurora_menu.addSeparator()
-        self._next_aurora = aurora_menu.addAction("下一幅极光")
-        self._next_aurora.setShortcut(QKeySequence("Alt+Right"))
-        self._next_aurora.setAutoRepeat(False)
-        self._next_aurora.triggered.connect(self._cycle_aurora)
+        appearance_menu.addSeparator()
+        self._next_scene = appearance_menu.addAction("下一幅背景")
+        self._next_scene.setShortcut(QKeySequence("Alt+Right"))
+        self._next_scene.setAutoRepeat(False)
+        self._next_scene.triggered.connect(self._cycle_scene)
         appearance_menu.addSeparator()
         self._scenic = appearance_menu.addAction("隐藏浮动歌单")
         self._scenic.setShortcut(QKeySequence("Ctrl+L"))
@@ -730,10 +731,12 @@ class MainWindow(QMainWindow):
         act_about = QAction("关于 Flash Music", self)
         act_about.triggered.connect(self._show_about)
         help_menu.addAction(act_about)
+        help_menu.addAction("星云影像来源", lambda: QMessageBox.about(
+            self, "星云影像来源", '<a href="https://esawebb.org/images/weic2216a/">创生之柱</a> · NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI)<br><br><a href="https://esawebb.org/images/weic2205a/">宇宙悬崖</a> · NASA, ESA, CSA, and STScI<br><br><a href="https://www.eso.org/public/images/eso2214a/">船帆座遗迹</a> · ESO/VPHAS+ team. Acknowledgement: Cambridge Astronomical Survey Unit<br><br><a href="https://www.eso.org/public/images/eso1719a/">三大星云</a> · ESO<br><br><a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 已缩放、裁切并添加模拟云气动效'))
 
-    def _cycle_aurora(self):
-        index = AURORAS.index(self._theme) if self._theme in AURORAS else -1
-        self._set_theme(AURORAS[(index+1) % len(AURORAS)])
+    def _cycle_scene(self):
+        index = SCENES.index(self._theme) if self._theme in SCENES else -1
+        self._set_theme(SCENES[(index+1) % len(SCENES)])
 
     def _toggle_scenic(self, hidden):
         if self._theme == "original":
@@ -748,11 +751,11 @@ class MainWindow(QMainWindow):
         self.artwork.update()
 
     def _pulse_controls(self):
-        if self._theme in AURORAS:
+        if self._theme in SCENES:
             phase, energy = self.artwork.lighting()
             self.player_bar.set_light(phase, energy)
             self.btn_play.set_light(phase, energy)
-        if self._theme in AURORAS and self.playlist.isVisible():
+        if self._theme in SCENES and self.playlist.isVisible():
             self.playlist.setProperty("meter", self.artwork.meter())
 
     def _set_motion(self, value):
@@ -769,10 +772,10 @@ class MainWindow(QMainWindow):
         if not isinstance(theme, str) or theme not in THEMES:
             theme = "original"
         original = theme == "original"
-        keep_hidden = self._scenic.isChecked() and self._theme in AURORAS and theme in AURORAS
+        keep_hidden = self._scenic.isChecked() and self._theme in SCENES and theme in SCENES
         if not keep_hidden:
             self._scenic.setChecked(False)
-        self._scenic.setEnabled(theme in AURORAS)
+        self._scenic.setEnabled(theme in SCENES)
         self._theme = theme
         self.title_bar.set_accent(THEMES[theme][1])
         self.queue_header.show_search(False)
@@ -825,8 +828,8 @@ class MainWindow(QMainWindow):
             self._now_layout.setContentsMargins(15, 10, 12, 8)
         transport.set_appearance(theme)
         transport.toggle_queue.setChecked(not keep_hidden)
-        transport.set_light(0 if theme in AURORAS else None, 0)
-        self.btn_play.set_light(0 if theme in AURORAS else None, 0)
+        transport.set_light(0 if theme in SCENES else None, 0)
+        self.btn_play.set_light(0 if theme in SCENES else None, 0)
         self._progress_padding(original)
         if original:
             self._side_layout.insertWidget(2, self._import_bar)
@@ -891,7 +894,7 @@ class MainWindow(QMainWindow):
         self.title_bar.set_feedback(message)
 
     def _sync_queue(self):
-        floating = self._theme in AURORAS
+        floating = self._theme in SCENES
         count = self.playlist.count()
         empty = not count
         self.queue_header.setVisible(floating)

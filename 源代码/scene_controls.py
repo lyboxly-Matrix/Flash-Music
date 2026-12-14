@@ -7,7 +7,7 @@ from PySide6.QtGui import (QPainter, QPainterPath, QIcon, QPixmap, QPen, QColor,
 from PySide6.QtWidgets import (QWidget, QToolButton, QMenu, QWidgetAction,
                                QGridLayout, QHBoxLayout, QLineEdit, QLabel)
 
-from art_theme import AURORAS, THEMES
+from art_theme import SCENES, THEMES
 
 
 def symbol(kind, shade="#e8f3fc", size=19):
@@ -143,7 +143,7 @@ class ScenePicker(QToolButton):
         self.setIconSize(QSize(58,32))
         self.setFixedSize(168,46)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("切换外观  ·  Alt+→ 下一幅极光")
+        self.setToolTip("切换外观  ·  Alt+→ 下一幅背景")
         self._icons = {}
         self._menu = None
         self.clicked.connect(self.open_gallery)
@@ -177,7 +177,7 @@ class ScenePicker(QToolButton):
         grid.setContentsMargins(10,10,10,10)
         grid.setSpacing(4)
         self._tiles = {}
-        for i,key in enumerate((*AURORAS, "original")):
+        for i,key in enumerate((*SCENES, "original")):
             button = QToolButton(panel)
             button.setObjectName("galleryTile")
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
@@ -188,7 +188,7 @@ class ScenePicker(QToolButton):
             button.setFixedSize(128,98)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda checked=False, name=key: self._choose(name))
-            grid.addWidget(button, 0, i)
+            grid.addWidget(button, i // 4, i % 4)
             self._tiles[key] = button
         action = QWidgetAction(menu)
         action.setDefaultWidget(panel)

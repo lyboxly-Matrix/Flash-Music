@@ -382,7 +382,17 @@ class GlassButton(QAbstractButton):
         # gradient glass orb (wobbles slightly while springing)
         orb = self._blob_path(center, R, min(0.22, abs(self._blob.v) * 0.05 + abs(self._press.v) * 0.03))
         g = QLinearGradient(center.x() - R, center.y() - R, center.x() + R, center.y() + R)
-        if accent == "#ec7491":
+        nebula = {"#a3caff": ("#defaff","#578ddd","#344381","#ffc9a5"),
+                  "#ffd097": ("#fff4bf","#e89c50","#a34d28","#90cecb"),
+                  "#ffcf76": ("#ffefd3","#e8ac52","#735238","#679dff"),
+                  "#82dfff": ("#e1feff","#56b3ee","#245096","#ffb772"),
+                  "#f5a1cf": ("#ffedfc","#ce7aa9","#7c487b","#7abaff"),
+                  "#ffc39e": ("#fff2cf","#e29871","#904857","#ecadb6"),
+                  "#ff9ab3": ("#ffe0d1","#ed7089","#7b376f","#618bf8")}
+        if accent in nebula:
+            for stop, color in zip((0,.32,.63,1), nebula[accent]):
+                g.setColorAt(stop,QColor(color))
+        elif accent == "#ec7491":
             for stop, color in ((0, "#ffe7b9"), (.28, "#f98684"), (.58, "#b03560"), (1, "#735699")):
                 g.setColorAt(stop, QColor(color))
         elif accent == "#c08ffd":
